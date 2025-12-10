@@ -1,5 +1,6 @@
 extends DialogicSubsystem
 
+
 ## Subsystem that manages showing and activating of choices.
 
 ## Emitted when a choice button was pressed. Info includes the keys 'button_index', 'text', 'event_index'.
@@ -7,6 +8,9 @@ signal choice_selected(info:Dictionary)
 ## Emitted when a set of choices is reached and shown.
 ## Info includes the keys 'choices' (an array of dictionaries with infos on all the choices).
 signal question_shown(info:Dictionary)
+
+signal choices_displayed()
+signal choices_hidden()
 
 ## Contains information on the latest question.
 var last_question_info := {}
@@ -68,8 +72,12 @@ func post_install() -> void:
 
 ## Hides all choice buttons.
 func hide_all_choices() -> void:
+	var internal_hide = !choices_hidden.has_connections()
+	choices_hidden.emit()
 	for node in get_tree().get_nodes_in_group('dialogic_choice_button'):
-		node.hide()
+		if(internal_hide):
+			node.hide()
+		
 		if node.choice_selected.is_connected(_on_choice_selected):
 			node.choice_selected.disconnect(_on_choice_selected)
 
@@ -116,10 +124,10 @@ func get_current_question_info() -> Dictionary:
 			var hide := choice_event.else_action == DialogicChoiceEvent.ElseActions.HIDE
 			hide = hide or choice_event.else_action == DialogicChoiceEvent.ElseActions.DEFAULT and default_false_behaviour == DialogicChoiceEvent.ElseActions.HIDE
 			choice_info['visible'] = not hide
-
+			
 			if not hide:
 				button_idx += 1
-
+		
 		choice_info.text = dialogic.Text.parse_text(choice_info.text, 1)
 
 		choice_info.merge(choice_event.extra_data)
@@ -129,12 +137,13 @@ func get_current_question_info() -> Dictionary:
 
 		question_info['choices'].append(choice_info)
 		last_question_info['choices'].append(choice_info['text'])
-
+	 
 	return question_info
 
 
 ## Lists all current choices and shows buttons.
 func show_current_question(instant:=true) -> void:
+	await get_tree().process_frame
 	hide_all_choices()
 	_choice_blocker.stop()
 
@@ -154,19 +163,23 @@ func show_current_question(instant:=true) -> void:
 	var missing_button := false
 
 	var question_info := get_current_question_info()
+	#Input.action_release("ui_accept")
+	#Input.action_release("ui_submit")
 
 	for choice in question_info.choices:
-		var node: DialogicNode_ChoiceButton = get_choice_button(choice.button_index)
+		var node: BaseButton = get_choice_button(choice.button_index)
 
 		if not node:
 			missing_button = true
 			continue
 
 		node._load_info(choice)
-
+		#print(choice.button_index ==1)
 		if choice.button_index == 1 and autofocus_first_choice:
+			if(node.has_focus()):
+				node.release_focus()
 			node.grab_focus()
-
+		
 		match hotkey_behaviour:
 			## Add 1 to 9 as shortcuts if it's enabled
 			HotkeyBehaviour.NUMBERS:
@@ -188,31 +201,32 @@ func show_current_question(instant:=true) -> void:
 
 	_choice_blocker.start(block_delay)
 	question_shown.emit(question_info)
-
+	choices_displayed.emit()
+	
 	if missing_button:
 		printerr("[Dialogic] The layout you are using doesn't have enough Choice Buttons for the choices you are trying to display.")
 
 
 func focus_choice(button_index:int) -> void:
-	var node: DialogicNode_ChoiceButton = get_choice_button(button_index)
+	var node: BaseButton = get_choice_button(button_index)
 	if node:
 		node.grab_focus()
 
 
 func select_choice(button_index:int) -> void:
-	var node: DialogicNode_ChoiceButton = get_choice_button(button_index)
+	var node: BaseButton = get_choice_button(button_index)
 	if node:
 		node.choice_selected.emit()
 
 
 func select_focused_choice() -> void:
-	if get_viewport().gui_get_focus_owner() is DialogicNode_ChoiceButton:
-		(get_viewport().gui_get_focus_owner() as DialogicNode_ChoiceButton).choice_selected.emit()
+	if get_viewport().gui_get_focus_owner() is BaseButton:
+		(get_viewport().gui_get_focus_owner() as BaseButton).choice_selected.emit()
 
 
-func get_choice_button(button_index:int) -> DialogicNode_ChoiceButton:
+func get_choice_button(button_index:int) -> BaseButton:
 	var idx := 1
-	for node: DialogicNode_ChoiceButton in get_tree().get_nodes_in_group('dialogic_choice_button'):
+	for node: BaseButton in get_tree().get_nodes_in_group('dialogic_choice_button'):
 		if !node.get_parent().is_visible_in_tree():
 			continue
 		if node.choice_index == button_index or (node.choice_index == -1 and idx == button_index):
